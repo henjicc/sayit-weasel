@@ -21,9 +21,7 @@
 #include <string>
 #include <vector>
 
-#if defined(__has_include) && __has_include(<atlcomcli.h>)
-#include <atlcomcli.h>
-#else
+// Minimal deterministic COM smart pointer so builds never depend on ATL.
 template <typename T>
 class CComPtr {
  public:
@@ -100,7 +98,6 @@ class CComPtr {
 
   T* p;
 };
-#endif
 
 template <typename I>
 using com_ptr = CComPtr<I>;
