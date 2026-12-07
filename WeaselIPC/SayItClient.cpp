@@ -520,8 +520,16 @@ bool IpcClient::Connect(bool force_probe) {
   }
 
   auto try_open = [&]() -> HANDLE {
+    // Request explicit client read/write/attribute rights (0x0012019B) instead of
+    // GENERIC_WRITE, because GENERIC_WRITE expands to include
+    // FILE_CREATE_PIPE_INSTANCE (0x0004) which is intentionally withheld from
+    // AppContainer (AC) clients on the server pipe DACL.
+    constexpr DWORD kPipeClientAccess =
+        FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES |
+        FILE_WRITE_ATTRIBUTES | FILE_READ_EA | FILE_WRITE_EA |
+        SYNCHRONIZE | READ_CONTROL;
     return CreateFileW(
-        pipe_name_.c_str(), GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+        pipe_name_.c_str(), kPipeClientAccess, 0, NULL, OPEN_EXISTING,
         FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
         NULL);
   };
