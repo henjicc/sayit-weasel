@@ -19,6 +19,10 @@ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
     if (_EnsureServerConnected(true)) {
       m_client.FocusIn(focus);
     }
+  } else {
+    HWND hwnd = _GetFocusedContextWindow();
+    m_client.FocusOut(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd)));
+    _AbortComposition();
   }
 
   com_ptr<ITfDocumentMgr> pCandidateListDocumentMgr;
