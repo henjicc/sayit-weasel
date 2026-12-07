@@ -3,7 +3,6 @@
 #include "Compartment.h"
 #include <resource.h>
 #include <functional>
-#include "ResponseParser.h"
 #include "CandidateList.h"
 #include "LanguageBar.h"
 
@@ -145,7 +144,8 @@ BOOL WeaselTSF::_IsKeyboardOpen() {
   com_ptr<ITfCompartmentMgr> pCompMgr;
   BOOL fOpen = FALSE;
 
-  if (_pThreadMgr->QueryInterface(&pCompMgr) == S_OK) {
+  if (_pThreadMgr->QueryInterface(IID_ITfCompartmentMgr, (void**)&pCompMgr) ==
+      S_OK) {
     com_ptr<ITfCompartment> pCompartment;
     if (pCompMgr->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
                                  &pCompartment) == S_OK) {
@@ -163,7 +163,8 @@ HRESULT WeaselTSF::_SetKeyboardOpen(BOOL fOpen) {
   HRESULT hr = E_FAIL;
   com_ptr<ITfCompartmentMgr> pCompMgr;
 
-  if (_pThreadMgr->QueryInterface(&pCompMgr) == S_OK) {
+  if (_pThreadMgr->QueryInterface(IID_ITfCompartmentMgr, (void**)&pCompMgr) ==
+      S_OK) {
     ITfCompartment* pCompartment;
     if (pCompMgr->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,
                                  &pCompartment) == S_OK) {
@@ -180,7 +181,8 @@ HRESULT WeaselTSF::_SetKeyboardOpen(BOOL fOpen) {
 HRESULT WeaselTSF::_GetCompartmentDWORD(DWORD& value, const GUID guid) {
   HRESULT hr = E_FAIL;
   com_ptr<ITfCompartmentMgr> pComMgr;
-  if (_pThreadMgr->QueryInterface(&pComMgr) == S_OK) {
+  if (_pThreadMgr->QueryInterface(IID_ITfCompartmentMgr, (void**)&pComMgr) ==
+      S_OK) {
     ITfCompartment* pCompartment;
     if (pComMgr->GetCompartment(guid, &pCompartment) == S_OK) {
       VARIANT var;
@@ -199,7 +201,8 @@ HRESULT WeaselTSF::_GetCompartmentDWORD(DWORD& value, const GUID guid) {
 HRESULT WeaselTSF::_SetCompartmentDWORD(const DWORD& value, const GUID guid) {
   HRESULT hr = S_OK;
   com_ptr<ITfCompartmentMgr> pComMgr;
-  if (_pThreadMgr->QueryInterface(&pComMgr) == S_OK) {
+  if (_pThreadMgr->QueryInterface(IID_ITfCompartmentMgr, (void**)&pComMgr) ==
+      S_OK) {
     ITfCompartment* pCompartment;
     if (pComMgr->GetCompartment(guid, &pCompartment) == S_OK) {
       VARIANT var;
@@ -268,9 +271,7 @@ HRESULT WeaselTSF::_HandleCompartment(REFGUID guidCompartment) {
                          GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION)) {
     BOOL isOpen = _IsKeyboardOpen();
     if (isOpen) {
-      weasel::ResponseParser parser(NULL, NULL, &_status, NULL,
-                                    &_cand->style());
-      bool ok = m_client.GetResponseData(std::ref(parser));
+      _status = m_client.GetStatus();
       _UpdateLanguageBar(_status);
     }
   }

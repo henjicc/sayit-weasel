@@ -1,0 +1,78 @@
+name: Build SayIt TSF DLL
+
+on:
+  push:
+    branches: [sayit]
+    tags: ["v*"]
+  pull_request:
+    branches: [sayit]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-tsf:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure and build x64 DLL
+        shell: pwsh
+        run: |
+          cmake -S . -B build-x64 -G "Visual Studio 17 2022" -A x64
+          cmake --build build-x64 --config Release --target sayit_tsf
+
+      - name: Configure and build x86 DLL
+        shell: pwsh
+        run: |
+          cmake -S . -B build-x86 -G "Visual Studio 17 2022" -A Win32
+          cmake --build build-x86 --config Release --target sayit_tsf
+
+      - name: Verify DLL exports and package release artifacts
+        shell: pwsh
+        run: |
+          $dist = "dist"
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item "build-x64/Release/sayit-tsf-x64.dll" "$dist/sayit-tsf-x64.dll"
+          Copy-Item "build-x86/Release/sayit-tsf-x86.dll" "$dist/sayit-tsf-x86.dll"
+
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter "dumpbin.exe" -Recurse | Select-Object -First 1 -ExpandProperty FullName
+          if ($dumpbin) {
+            foreach ($dll in @("$dist/sayit-tsf-x64.dll", "$dist/sayit-tsf-x86.dll")) {
+              $exports = & $dumpbin /EXPORTS $dll | Out-String
+              foreach ($sym in @("DllGetClassObject", "DllCanUnloadNow", "DllRegisterServer", "DllUnregisterServer")) {
+                if ($exports -notmatch $sym) {
+                  throw "Missing export $sym in $dll"
+                }
+              }
+              $headers = & $dumpbin /HEADERS $dll | Select-String "machine" | Out-String
+              Write-Output "Verified $dll -> $headers"
+            }
+          }
+
+          $lines = @()
+          foreach ($name in @("sayit-tsf-x64.dll", "sayit-tsf-x86.dll")) {
+            $hash = (Get-FileHash -Algorithm SHA256 "$dist/$name").Hash.ToLowerInvariant()
+            $lines += "$hash  $name"
+          }
+          $lines | Set-Content -Encoding ascii "$dist/sha256sums.txt"
+          Get-Content "$dist/sha256sums.txt"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: sayit-tsf-windows
+          path: dist/*
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/sayit-tsf-x64.dll
+            dist/sayit-tsf-x86.dll
+            dist/sha256sums.txt
+          generate_release_notes: true

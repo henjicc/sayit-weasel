@@ -76,7 +76,7 @@ BOOL WeaselTSF::_InitTextEditSink(com_ptr<ITfDocumentMgr> pDocMgr) {
 
   /* clear out any previous sink first */
   if (_dwTextEditSinkCookie != TF_INVALID_COOKIE) {
-    _pTextEditSinkContext->QueryInterface(&pSource);
+    _pTextEditSinkContext->QueryInterface(IID_ITfSource, (void**)&pSource);
     if (pSource != nullptr) {
       pSource->UnadviseSink(_dwTextEditSinkCookie);
       pSource->UnadviseSink(_dwTextLayoutSinkCookie);

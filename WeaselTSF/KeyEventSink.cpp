@@ -1,5 +1,4 @@
 #include "stdafx.h"
-#include "WeaselIPC.h"
 #include "WeaselTSF.h"
 #include <KeyEvent.h>
 #include "CandidateList.h"
@@ -8,34 +7,40 @@ static weasel::KeyEvent prevKeyEvent;
 static BOOL prevfEaten = FALSE;
 static int keyCountToSimulate = 0;
 
-void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
-  // when _IsKeyboardDisabled don't eat the key,
-  // when keyboard closable and keyboard closed, don't eat the key
-  if ((_isToOpenClose && !_IsKeyboardOpen()) || _IsKeyboardDisabled()) {
+void WeaselTSF::_ProcessKeyEvent(ITfContext* pContext,
+                                 WPARAM wParam,
+                                 LPARAM lParam,
+                                 BOOL* pfEaten) {
+  // Never intercept keys in disabled, closed, or password fields.
+  if ((_isToOpenClose && !_IsKeyboardOpen()) || _IsKeyboardDisabled() ||
+      _isPasswordField) {
     *pfEaten = FALSE;
     return;
   }
 
-  // if server connection is Not OK, don't eat it.
-  if (!_EnsureServerConnected()) {
+  // Fast-fail silent English passthrough when SayIt main process is unavailable.
+  if (!_EnsureServerConnected(false)) {
     *pfEaten = FALSE;
     return;
   }
+
   weasel::KeyEvent ke;
   GetKeyboardState(_lpbKeyState);
-  if (!ConvertKeyEvent(static_cast<UINT>(wParam), lParam, _lpbKeyState, ke)) {
-    /* Unknown key event */
+  KeyInfo kinfo(lParam);
+  if (!ConvertKeyEvent(static_cast<UINT>(wParam), kinfo, _lpbKeyState, ke)) {
     *pfEaten = FALSE;
   } else {
-    // cheet key code when vertical auto reverse happened, swap up and down
     if (_cand->GetIsReposition()) {
       if (ke.keycode == ibus::Up)
         ke.keycode = ibus::Down;
       else if (ke.keycode == ibus::Down)
         ke.keycode = ibus::Up;
     }
-    if (!keyCountToSimulate)
-      *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);
+    if (!keyCountToSimulate) {
+      *pfEaten = (BOOL)m_client.ProcessKeyEvent(
+          ke, static_cast<uint32_t>(wParam), static_cast<uint32_t>(kinfo.scanCode),
+          kinfo.isKeyUp != 0);
+    }
 
     if (ke.keycode == ibus::Caps_Lock) {
       if (prevKeyEvent.keycode == ibus::Caps_Lock && prevfEaten == TRUE &&
@@ -63,25 +68,25 @@ void WeaselTSF::_ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten) {
 }
 
 STDMETHODIMP WeaselTSF::OnSetFocus(BOOL fForeground) {
-  if (fForeground)
-    m_client.FocusIn();
-  else {
-    m_client.FocusOut();
+  if (fForeground) {
+    auto focus = _BuildFocusInfo();
+    if (_EnsureServerConnected(true)) {
+      if (m_client.FocusIn(focus)) {
+        _status = m_client.GetStatus();
+        auto cfg = m_client.GetConfig();
+        _cand->style().inline_preedit = cfg.inline_preedit;
+        _cand->style().enhanced_position = cfg.enhanced_position;
+        _UpdateLanguageBar(_status);
+      }
+    }
+  } else {
+    HWND hwnd = _GetFocusedContextWindow();
+    m_client.FocusOut(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd)));
     _AbortComposition();
   }
 
   return S_OK;
 }
-
-/* Some apps sends strange OnTestKeyDown/OnKeyDown combinations:
- *  Some sends OnKeyDown() only. (QQ2012)
- *  Some sends multiple OnTestKeyDown() for a single key event. (MS WORD 2010
- * x64)
- *
- * We assume every key event will eventually cause a OnKeyDown() call.
- * We use _fTestKeyDownPending to omit multiple OnTestKeyDown() calls,
- *  and for OnKeyDown() to check if the key has already been sent to the server.
- */
 
 STDMETHODIMP WeaselTSF::OnTestKeyDown(ITfContext* pContext,
                                       WPARAM wParam,
@@ -92,10 +97,11 @@ STDMETHODIMP WeaselTSF::OnTestKeyDown(ITfContext* pContext,
     *pfEaten = TRUE;
     return S_OK;
   }
-  _ProcessKeyEvent(wParam, lParam, pfEaten);
-  _UpdateComposition(pContext);
-  if (*pfEaten)
+  _ProcessKeyEvent(pContext, wParam, lParam, pfEaten);
+  if (*pfEaten) {
+    _UpdateComposition(pContext);
     _fTestKeyDownPending = TRUE;
+  }
   return S_OK;
 }
 
@@ -108,8 +114,9 @@ STDMETHODIMP WeaselTSF::OnKeyDown(ITfContext* pContext,
     _fTestKeyDownPending = FALSE;
     *pfEaten = TRUE;
   } else {
-    _ProcessKeyEvent(wParam, lParam, pfEaten);
-    _UpdateComposition(pContext);
+    _ProcessKeyEvent(pContext, wParam, lParam, pfEaten);
+    if (*pfEaten)
+      _UpdateComposition(pContext);
   }
   return S_OK;
 }
@@ -123,10 +130,11 @@ STDMETHODIMP WeaselTSF::OnTestKeyUp(ITfContext* pContext,
     *pfEaten = TRUE;
     return S_OK;
   }
-  _ProcessKeyEvent(wParam, lParam, pfEaten);
-  _UpdateComposition(pContext);
-  if (*pfEaten)
+  _ProcessKeyEvent(pContext, wParam, lParam, pfEaten);
+  if (*pfEaten) {
+    _UpdateComposition(pContext);
     _fTestKeyUpPending = TRUE;
+  }
   return S_OK;
 }
 
@@ -139,8 +147,8 @@ STDMETHODIMP WeaselTSF::OnKeyUp(ITfContext* pContext,
     _fTestKeyUpPending = FALSE;
     *pfEaten = TRUE;
   } else {
-    _ProcessKeyEvent(wParam, lParam, pfEaten);
-    if (!_async_edit)
+    _ProcessKeyEvent(pContext, wParam, lParam, pfEaten);
+    if (*pfEaten && !_async_edit)
       _UpdateComposition(pContext);
   }
   return S_OK;
@@ -155,21 +163,21 @@ STDMETHODIMP WeaselTSF::OnPreservedKey(ITfContext* pContext,
 
 BOOL WeaselTSF::_InitKeyEventSink() {
   com_ptr<ITfKeystrokeMgr> pKeystrokeMgr;
-  HRESULT hr;
-
-  if (_pThreadMgr->QueryInterface(&pKeystrokeMgr) != S_OK)
+  if (_pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr,
+                                  (void**)&pKeystrokeMgr) != S_OK)
     return FALSE;
 
-  hr = pKeystrokeMgr->AdviseKeyEventSink(_tfClientId, (ITfKeyEventSink*)this,
-                                         TRUE);
-
+  HRESULT hr = pKeystrokeMgr->AdviseKeyEventSink(
+      _tfClientId, (ITfKeyEventSink*)this, TRUE);
   return (hr == S_OK);
 }
 
 void WeaselTSF::_UninitKeyEventSink() {
+  if (!_pThreadMgr)
+    return;
   com_ptr<ITfKeystrokeMgr> pKeystrokeMgr;
-
-  if (_pThreadMgr->QueryInterface(&pKeystrokeMgr) != S_OK)
+  if (_pThreadMgr->QueryInterface(IID_ITfKeystrokeMgr,
+                                  (void**)&pKeystrokeMgr) != S_OK)
     return;
 
   pKeystrokeMgr->UnadviseKeyEventSink(_tfClientId);
@@ -177,25 +185,6 @@ void WeaselTSF::_UninitKeyEventSink() {
 
 BOOL WeaselTSF::_InitPreservedKey() {
   return TRUE;
-#if 0
-	com_ptr<ITfKeystrokeMgr> pKeystrokeMgr;
-	if (_pThreadMgr->QueryInterface(pKeystrokeMgr.GetAddressOf()) != S_OK)
-	{
-		return FALSE;
-	}
-	TF_PRESERVEDKEY preservedKeyImeMode;
-
-	/* Define SHIFT ONLY for now */
-	preservedKeyImeMode.uVKey = VK_SHIFT;
-	preservedKeyImeMode.uModifiers = TF_MOD_ON_KEYUP;
-
-	auto hr = pKeystrokeMgr->PreserveKey(
-		_tfClientId,
-		GUID_IME_MODE_PRESERVED_KEY,
-		&preservedKeyImeMode, L"", 0);
-	
-	return SUCCEEDED(hr);
-#endif
 }
 
 void WeaselTSF::_UninitPreservedKey() {}

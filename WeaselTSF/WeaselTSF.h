@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Globals.h"
-#include <WeaselIPC.h>
+#include <SayItIPC.h>
 #include <WeaselIPCData.h>
 
 class CCandidateList;
@@ -99,9 +99,6 @@ class WeaselTSF : public ITfTextInputProcessorEx,
       __RPC__in REFGUID guidInfo,
       __RPC__deref_out_opt ITfDisplayAttributeInfo** ppInfo);
 
-  ///* ITfCompartmentEventSink */
-  // STDMETHODIMP OnChange(_In_ REFGUID guid);
-
   /* Compartments */
   BOOL _IsKeyboardDisabled();
   BOOL _IsKeyboardOpen();
@@ -123,7 +120,6 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _SetComposition(com_ptr<ITfComposition> pComposition);
   void _SetCompositionPosition(const RECT& rc);
   BOOL _UpdateCompositionWindow(com_ptr<ITfContext> pContext);
-  // Publish UI data after the composition position has been updated.
   void _FlushPendingUI();
   void _FinalizeComposition();
   void _AbortComposition(bool clear = true);
@@ -132,8 +128,11 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   HWND _GetFocusedContextWindow();
   void _HandleLangBarMenuSelect(UINT wID);
 
-  /* IPC */
-  bool _EnsureServerConnected();
+  /* IPC & Voice Push */
+  bool _EnsureServerConnected(bool allow_focus_probe = false);
+  sayit::FocusInfo _BuildFocusInfo(ITfContext* pContext = nullptr);
+  bool _RefreshPasswordState(ITfContext* pContext = nullptr);
+  void _DrainPushQueue();
 
   /* UI */
   void _UpdateUI(const weasel::Context& ctx, const weasel::Status& status);
@@ -157,24 +156,31 @@ class WeaselTSF : public ITfTextInputProcessorEx,
                         bool* const next,
                         bool* const scroll_next);
 
+  void _SetPasswordFieldFlag(bool is_password) {
+    _isPasswordField = is_password;
+  }
+
  private:
-  /* ui callback functions private */
   void _SelectCandidateOnCurrentPage(const size_t index);
   void _HandleMouseHoverEvent(const size_t index);
   void _HandleMousePageEvent(bool* const nextPage, bool* const scrollNextPage);
+
   /* TSF Related */
   BOOL _InitThreadMgrEventSink();
   void _UninitThreadMgrEventSink();
-  // ITfThreadFocusSink
   BOOL _InitThreadFocusSink();
   void _UninitThreadFocusSink();
   DWORD _dwThreadFocusSinkCookie;
 
   BOOL _InitTextEditSink(com_ptr<ITfDocumentMgr> pDocMgr);
+  com_ptr<ITfContext> _GetFocusedContext();
 
   BOOL _InitKeyEventSink();
   void _UninitKeyEventSink();
-  void _ProcessKeyEvent(WPARAM wParam, LPARAM lParam, BOOL* pfEaten);
+  void _ProcessKeyEvent(ITfContext* pContext,
+                        WPARAM wParam,
+                        LPARAM lParam,
+                        BOOL* pfEaten);
 
   BOOL _InitPreservedKey();
   void _UninitPreservedKey();
@@ -193,7 +199,15 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   void _UninitCompartment();
   HRESULT _HandleCompartment(REFGUID guidCompartment);
 
-  void _Reconnect();
+  BOOL _InitPushWindow();
+  void _UninitPushWindow();
+  void _HandleServerPush(const sayit::PushCommand& cmd);
+  static LRESULT CALLBACK _PushWndProc(HWND hwnd,
+                                       UINT msg,
+                                       WPARAM wParam,
+                                       LPARAM lParam);
+
+  void _Reconnect(bool allow_focus_probe = false);
   std::wstring _GetRootDir();
 
   bool isImmersive() const {
@@ -216,25 +230,28 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   com_ptr<CCompartmentEventSink> _pConvertionCompartmentSink;
 
   com_ptr<ITfComposition> _pComposition;
-
   com_ptr<CLangBarItemButton> _pLangBarButton;
-
   com_ptr<CCandidateList> _cand;
 
-  LONG _cRef;  // COM ref count
+  LONG _cRef;
 
   /* CUAS Candidate Window Position Workaround */
   BOOL _fCUASWorkaroundTested, _fCUASWorkaroundEnabled;
 
-  /* Weasel Related */
-  weasel::Client m_client;
-  DWORD _activateFlags;
+  /* SayIt IPC */
+  sayit::IpcClient m_client;
+  DWORD _activateFlags = 0;
+
+  /* STA push dispatch */
+  HWND _hPushWnd = NULL;
+  std::mutex _pushMu;
+  std::deque<sayit::PushCommand> _pushQueue;
 
   /* IME status */
   weasel::Status _status;
+  bool _isPasswordField = false;
 
-  // guidatom for the display attibute.
-  TfGuidAtom _gaDisplayAttributeInput;
+  TfGuidAtom _gaDisplayAttributeInput = TF_INVALID_GUIDATOM;
   BOOL _async_edit = false;
   BOOL _committed = false;
   BOOL _isToOpenClose = false;

@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "WeaselTSF.h"
 #include "EditSession.h"
-#include "ResponseParser.h"
 #include "CandidateList.h"
 
 /* Start Composition */
@@ -240,7 +239,9 @@ void WeaselTSF::_SetCompositionPosition(const RECT& rc) {
   RECT _rc;
   _rc.left = _rc.right = rc.left;
   _rc.top = _rc.bottom = rc.bottom;
-  m_client.UpdateInputPosition(rc);
+  HWND hwnd = _GetFocusedContextWindow();
+  m_client.UpdateInputPosition(
+      rc, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd)));
   _cand->UpdateInputPosition(rc);
   _FlushPendingUI();
 }

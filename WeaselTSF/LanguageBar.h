@@ -1,6 +1,6 @@
 #pragma once
 #include <msctf.h>
-#include <WeaselUI.h>
+#include <WeaselIPCData.h>
 
 class CLangBarItemButton : public ITfLangBarItemButton, public ITfSource {
  public:

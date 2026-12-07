@@ -2,8 +2,10 @@
 
 #include <string>
 #include <vector>
+#ifdef WEASEL_WITH_BOOST
 #include <boost/serialization/vector.hpp>
 #include <boost/serialization/string.hpp>
+#endif
 
 namespace weasel {
 
@@ -430,6 +432,7 @@ struct UIStyle {
   }
 };
 }  // namespace weasel
+#ifdef WEASEL_WITH_BOOST
 namespace boost {
 namespace serialization {
 template <typename Archive>
@@ -541,3 +544,4 @@ void serialize(Archive& ar, weasel::TextRange& s, const unsigned int version) {
 }
 }  // namespace serialization
 }  // namespace boost
+#endif

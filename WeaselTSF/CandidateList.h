@@ -1,5 +1,5 @@
 #pragma once
-#include <WeaselUI.h>
+#include <WeaselIPCData.h>
 #include "ctffunc.h"
 
 class WeaselTSF;
@@ -56,38 +56,26 @@ class CCandidateList : public ITfIntegratableCandidateListUIElement,
   void EndUI();
 
   com_ptr<ITfContext> GetContextDocument();
-  bool GetIsReposition() {
-    if (_ui)
-      return _ui->GetIsReposition();
-    else
-      return false;
-  }
+  bool GetIsReposition() { return false; }
 
   weasel::UIStyle& style();
 
  private:
-  // void _UpdateOwner();
   HWND _GetActiveWnd();
   HRESULT _UpdateUIElement();
 
-  // for CCandidateList::EndUI(), after ending composition ||
-  // WeaselTSF::_EndUI()
-  void _DisposeUIWindow();
-  // for CCandidateList::Destroy(), when inputing app exit
-  void _DisposeUIWindowAll();
-  void _MakeUIWindow();
-
-  std::unique_ptr<weasel::UI> _ui;
   DWORD _cRef;
   com_ptr<WeaselTSF> _tsf;
-  DWORD uiid;
+  DWORD uiid = 0;
   TfIntegratableCandidateListSelectionStyle _selectionStyle =
       STYLE_ACTIVE_SELECTION;
 
-  BOOL _pbShow;
+  BOOL _pbShow = TRUE;
+  BOOL _isShown = FALSE;
   bool _uiStarted = false;
+  weasel::Context _ctx;
+  weasel::Status _status;
   weasel::UIStyle _style;
-  bool _ui_warmed_up = false;
 
   com_ptr<ITfContext> _pContextDocument;
 };

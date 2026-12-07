@@ -1,43 +1,121 @@
 ﻿#include "stdafx.h"
 
 #include <WeaselIPCData.h>
-#include <thread>
-#include <shellapi.h>
-#include <tlhelp32.h>
+#include <WeaselUtility.h>
 #include "WeaselTSF.h"
 #include "CandidateList.h"
 #include "LanguageBar.h"
 #include "Compartment.h"
-#include "ResponseParser.h"
+#include "EditSession.h"
 
-static void error_message(const WCHAR* msg) {
-  static DWORD next_tick = 0;
-  DWORD now = GetTickCount();
-  if (now > next_tick) {
-    next_tick = now + 10000;  // (ms)
-    MessageBox(NULL, msg, get_weasel_ime_name().c_str(), MB_ICONERROR | MB_OK);
-  }
+namespace {
+
+constexpr wchar_t kPushWndClassName[] = L"SayItTsfPushMsgWnd";
+
+// GUID_PROP_INPUTSCOPE = {1713DD5A-68E7-4A5B-9AF6-592A595C778D}
+const GUID kGuidPropInputScope = {
+    0x1713dd5a,
+    0x68e7,
+    0x4a5b,
+    {0x9a, 0xf6, 0x59, 0x2a, 0x59, 0x5c, 0x77, 0x8d}};
+
+bool IsPasswordInputScopeValue(InputScope scope) {
+  return scope == IS_PASSWORD || scope == IS_NUMERIC_PASSWORD ||
+         scope == IS_ALPHANUMERIC_PIN || scope == IS_NUMERIC_PIN;
 }
+
+bool IsHwndPasswordStyle(HWND hwnd) {
+  if (!hwnd || !IsWindow(hwnd))
+    return false;
+  LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+  if ((style & ES_PASSWORD) == 0)
+    return false;
+  WCHAR cls[64] = {0};
+  int len = GetClassNameW(hwnd, cls, ARRAYSIZE(cls));
+  if (len <= 0)
+    return false;
+  std::wstring name(cls, len);
+  for (auto& ch : name)
+    ch = static_cast<WCHAR>(towlower(ch));
+  return name.find(L"edit") != std::wstring::npos;
+}
+
+class CReadInputScopeEditSession : public CEditSession {
+ public:
+  CReadInputScopeEditSession(com_ptr<WeaselTSF> pTextService,
+                             com_ptr<ITfContext> pContext,
+                             bool* out_is_password)
+      : CEditSession(pTextService, pContext),
+        _out_is_password(out_is_password) {}
+
+  STDMETHODIMP DoEditSession(TfEditCookie ec) override {
+    if (!_out_is_password || !_pContext)
+      return S_OK;
+    com_ptr<ITfReadOnlyProperty> pProp;
+    if (FAILED(_pContext->GetAppProperty(kGuidPropInputScope, &pProp)) ||
+        !pProp) {
+      return S_OK;
+    }
+
+    TF_SELECTION sel{};
+    ULONG fetched = 0;
+    if (FAILED(_pContext->GetSelection(ec, TF_DEFAULT_SELECTION, 1, &sel,
+                                       &fetched)) ||
+        fetched == 0 || !sel.range) {
+      return S_OK;
+    }
+
+    VARIANT var;
+    VariantInit(&var);
+    if (SUCCEEDED(pProp->GetValue(ec, sel.range, &var)) &&
+        var.vt == VT_UNKNOWN && var.punkVal != nullptr) {
+      ITfInputScope* pScope = nullptr;
+      if (SUCCEEDED(var.punkVal->QueryInterface(
+              IID_ITfInputScope, reinterpret_cast<void**>(&pScope))) &&
+          pScope != nullptr) {
+        InputScope* scopes = nullptr;
+        UINT count = 0;
+        if (SUCCEEDED(pScope->GetInputScopes(&scopes, &count)) &&
+            scopes != nullptr) {
+          for (UINT i = 0; i < count; ++i) {
+            if (IsPasswordInputScopeValue(scopes[i])) {
+              *_out_is_password = true;
+              break;
+            }
+          }
+          CoTaskMemFree(scopes);
+        }
+        pScope->Release();
+      }
+    }
+    VariantClear(&var);
+    sel.range->Release();
+    return S_OK;
+  }
+
+ private:
+  bool* _out_is_password;
+};
+
+}  // namespace
 
 WeaselTSF::WeaselTSF() {
   _cRef = 1;
-
   _dwThreadMgrEventSinkCookie = TF_INVALID_COOKIE;
-
   _dwTextEditSinkCookie = TF_INVALID_COOKIE;
   _dwTextLayoutSinkCookie = TF_INVALID_COOKIE;
   _dwThreadFocusSinkCookie = TF_INVALID_COOKIE;
   _fTestKeyDownPending = FALSE;
   _fTestKeyUpPending = FALSE;
-
   _fCUASWorkaroundTested = _fCUASWorkaroundEnabled = FALSE;
 
-  _cand = new CCandidateList(this);
+  _cand.Attach(new CCandidateList(this));
 
   DllAddRef();
 }
 
 WeaselTSF::~WeaselTSF() {
+  _UninitPushWindow();
   DllRelease();
 }
 
@@ -82,12 +160,9 @@ STDMETHODIMP_(ULONG) WeaselTSF::AddRef() {
 
 STDMETHODIMP_(ULONG) WeaselTSF::Release() {
   LONG cr = --_cRef;
-
   assert(_cRef >= 0);
-
   if (_cRef == 0)
     delete this;
-
   return cr;
 }
 
@@ -97,26 +172,23 @@ STDMETHODIMP WeaselTSF::Activate(ITfThreadMgr* pThreadMgr,
 }
 
 STDMETHODIMP WeaselTSF::Deactivate() {
-  m_client.EndSession();
+  m_client.SetPushCallback(nullptr);
+  m_client.Disconnect();
+  _UninitPushWindow();
 
   _InitTextEditSink(com_ptr<ITfDocumentMgr>());
-
+  _UninitThreadFocusSink();
   _UninitThreadMgrEventSink();
-
   _UninitKeyEventSink();
   _UninitPreservedKey();
-
   _UninitLanguageBar();
-
   _UninitCompartment();
 
-  _UninitThreadMgrEventSink();
-
   _pThreadMgr = NULL;
-
   _tfClientId = TF_CLIENTID_NULL;
 
-  _cand->DestroyAll();
+  if (_cand)
+    _cand->DestroyAll();
 
   return S_OK;
 }
@@ -142,10 +214,6 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
   if (!_InitKeyEventSink())
     goto ExitError;
 
-  // if (!_InitDisplayAttributeGuidAtom())
-  //	goto ExitError;
-  //	some app might init failed because it not provide DisplayAttributeInfo,
-  // like some opengl stuff
   _InitDisplayAttributeGuidAtom();
 
   if (!_InitPreservedKey())
@@ -159,10 +227,27 @@ STDMETHODIMP WeaselTSF::ActivateEx(ITfThreadMgr* pThreadMgr,
 
   if (!_InitCompartment())
     goto ExitError;
+
   if (!_InitThreadFocusSink())
     goto ExitError;
 
-  _EnsureServerConnected();
+  _InitPushWindow();
+
+  m_client.SetPushCallback([this](const sayit::PushCommand& cmd) {
+    {
+      std::lock_guard<std::mutex> lock(_pushMu);
+      if (_pushQueue.size() < 64) {
+        _pushQueue.push_back(cmd);
+      }
+    }
+    HWND wnd = _hPushWnd;
+    if (wnd != NULL) {
+      PostMessageW(wnd, WM_SAYIT_PUSH, 0, 0);
+    }
+  });
+
+  _RefreshPasswordState();
+  _EnsureServerConnected(true);
 
   return S_OK;
 
@@ -171,27 +256,74 @@ ExitError:
   return E_FAIL;
 }
 
+com_ptr<ITfContext> WeaselTSF::_GetFocusedContext() {
+  com_ptr<ITfContext> ctx;
+  if (!_pThreadMgr)
+    return ctx;
+  com_ptr<ITfDocumentMgr> docMgr;
+  if (_pThreadMgr->GetFocus(&docMgr) == S_OK && docMgr != nullptr) {
+    docMgr->GetTop(&ctx);
+  }
+  return ctx;
+}
+
+bool WeaselTSF::_RefreshPasswordState(ITfContext* pContext) {
+  bool is_pwd = IsHwndPasswordStyle(_GetFocusedContextWindow());
+  com_ptr<ITfContext> ctx = pContext ? com_ptr<ITfContext>(pContext)
+                                     : _GetFocusedContext();
+  if (!is_pwd && ctx != nullptr && _tfClientId != TF_CLIENTID_NULL) {
+    com_ptr<CReadInputScopeEditSession> session;
+    session.Attach(new CReadInputScopeEditSession(this, ctx, &is_pwd));
+    if (session != nullptr) {
+      HRESULT hr = S_OK;
+      ctx->RequestEditSession(_tfClientId, session, TF_ES_SYNC | TF_ES_READ,
+                              &hr);
+    }
+  }
+  _isPasswordField = is_pwd;
+  return is_pwd;
+}
+
+sayit::FocusInfo WeaselTSF::_BuildFocusInfo(ITfContext* pContext) {
+  sayit::FocusInfo info;
+  HWND hwnd = _GetFocusedContextWindow();
+  info.hwnd = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd));
+  info.pid = GetCurrentProcessId();
+  info.tid = GetCurrentThreadId();
+  info.is_immersive = isImmersive();
+  info.is_password = _RefreshPasswordState(pContext);
+  info.is_readonly = (_IsKeyboardDisabled() != FALSE);
+  return info;
+}
+
 STDMETHODIMP WeaselTSF::OnSetThreadFocus() {
-  std::wstring _ToggleImeOnOpenClose{};
-  RegGetStringValue(HKEY_CURRENT_USER, L"Software\\Rime\\weasel",
-                    L"ToggleImeOnOpenClose", _ToggleImeOnOpenClose);
-  _isToOpenClose = (_ToggleImeOnOpenClose == L"yes");
-  if (m_client.Echo()) {
-    m_client.ProcessKeyEvent(0);
-    weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
-    bool ok = m_client.GetResponseData(std::ref(parser));
-    if (ok)
+  std::wstring toggleSetting{};
+  RegGetStringValue(HKEY_CURRENT_USER, WEASEL_REG_KEY, L"ToggleImeOnOpenClose",
+                    toggleSetting);
+  _isToOpenClose = (toggleSetting == L"yes");
+
+  auto focus = _BuildFocusInfo();
+  if (_EnsureServerConnected(true)) {
+    if (m_client.FocusIn(focus)) {
+      _status = m_client.GetStatus();
+      _cand->style().inline_preedit = m_client.GetConfig().inline_preedit;
+      _cand->style().enhanced_position = m_client.GetConfig().enhanced_position;
       _UpdateLanguageBar(_status);
+    }
   }
   return S_OK;
 }
+
 STDMETHODIMP WeaselTSF::OnKillThreadFocus() {
+  HWND hwnd = _GetFocusedContextWindow();
+  m_client.FocusOut(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd)));
   _AbortComposition();
   return S_OK;
 }
+
 BOOL WeaselTSF::_InitThreadFocusSink() {
   com_ptr<ITfSource> pSource;
-  if (FAILED(_pThreadMgr->QueryInterface(&pSource)))
+  if (FAILED(_pThreadMgr->QueryInterface(IID_ITfSource, (void**)&pSource)))
     return FALSE;
   if (FAILED(pSource->AdviseSink(IID_ITfThreadFocusSink,
                                  (ITfThreadFocusSink*)this,
@@ -199,12 +331,15 @@ BOOL WeaselTSF::_InitThreadFocusSink() {
     return FALSE;
   return TRUE;
 }
+
 void WeaselTSF::_UninitThreadFocusSink() {
+  if (_dwThreadFocusSinkCookie == TF_INVALID_COOKIE || !_pThreadMgr)
+    return;
   com_ptr<ITfSource> pSource;
-  if (FAILED(_pThreadMgr->QueryInterface(&pSource)))
-    return;
-  if (FAILED(pSource->UnadviseSink(_dwThreadFocusSinkCookie)))
-    return;
+  if (SUCCEEDED(_pThreadMgr->QueryInterface(IID_ITfSource, (void**)&pSource))) {
+    pSource->UnadviseSink(_dwThreadFocusSinkCookie);
+  }
+  _dwThreadFocusSinkCookie = TF_INVALID_COOKIE;
 }
 
 STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
@@ -224,60 +359,154 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
   return S_OK;
 }
 
-void WeaselTSF::_Reconnect() {
-  m_client.Disconnect();
-  m_client.Connect(NULL);
-  m_client.StartSession();
-  weasel::ResponseParser parser(NULL, NULL, &_status, NULL, &_cand->style());
-  bool ok = m_client.GetResponseData(std::ref(parser));
-  if (ok) {
+void WeaselTSF::_Reconnect(bool allow_focus_probe) {
+  if (!m_client.Connect(allow_focus_probe))
+    return;
+  auto focus = _BuildFocusInfo();
+  if (m_client.StartSession(focus)) {
+    _status = m_client.GetStatus();
+    auto cfg = m_client.GetConfig();
+    _cand->style().inline_preedit = cfg.inline_preedit;
+    _cand->style().enhanced_position = cfg.enhanced_position;
     _UpdateLanguageBar(_status);
   }
 }
 
-static unsigned int retry = 0;
-
-bool WeaselTSF::_EnsureServerConnected() {
-  if (!m_client.Echo()) {
-    _Reconnect();
-    retry++;
-    if (retry >= 6) {
-      HANDLE hMutex = CreateMutex(NULL, TRUE, L"WeaselDeployerExclusiveMutex");
-      const auto count_server_process = []() -> int {
-        int count = 0;
-        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snap == INVALID_HANDLE_VALUE)
-          return 0;
-        PROCESSENTRY32 pe;
-        pe.dwSize = sizeof(pe);
-        if (Process32First(snap, &pe)) {
-          do {
-            if (_wcsicmp(pe.szExeFile, L"WeaselServer.exe") == 0)
-              count++;
-          } while (Process32Next(snap, &pe));
-        }
-        CloseHandle(snap);
-        return count;
-      };
-      if (!m_client.Echo() && GetLastError() != ERROR_ALREADY_EXISTS &&
-          !count_server_process()) {
-        std::wstring dir = _GetRootDir();
-        std::thread th([dir, this]() {
-          ShellExecuteW(NULL, L"open", (dir + L"\\start_service.bat").c_str(),
-                        NULL, dir.c_str(), SW_HIDE);
-          // wait 500ms, then reconnect
-          std::this_thread::sleep_for(std::chrono::milliseconds(500));
-          _Reconnect();
-        });
-        th.detach();
-      }
-      if (hMutex) {
-        CloseHandle(hMutex);
-      }
-      retry = 0;
-    }
-    return (m_client.Echo() != 0);
-  } else {
+bool WeaselTSF::_EnsureServerConnected(bool allow_focus_probe) {
+  if (m_client.IsConnected() && m_client.SessionId() != 0) {
     return true;
+  }
+  _Reconnect(allow_focus_probe);
+  return m_client.IsConnected() && m_client.SessionId() != 0;
+}
+
+BOOL WeaselTSF::_InitPushWindow() {
+  if (_hPushWnd != NULL)
+    return TRUE;
+
+  WNDCLASSEXW wc{};
+  wc.cbSize = sizeof(wc);
+  wc.lpfnWndProc = &WeaselTSF::_PushWndProc;
+  wc.hInstance = g_hInst;
+  wc.lpszClassName = kPushWndClassName;
+  RegisterClassExW(&wc);
+
+  _hPushWnd = CreateWindowExW(0, kPushWndClassName, L"", 0, 0, 0, 0, 0,
+                              HWND_MESSAGE, NULL, g_hInst, this);
+  return _hPushWnd != NULL;
+}
+
+void WeaselTSF::_UninitPushWindow() {
+  if (_hPushWnd != NULL) {
+    SetWindowLongPtrW(_hPushWnd, GWLP_USERDATA, 0);
+    DestroyWindow(_hPushWnd);
+    _hPushWnd = NULL;
+  }
+  std::lock_guard<std::mutex> lock(_pushMu);
+  _pushQueue.clear();
+}
+
+LRESULT CALLBACK WeaselTSF::_PushWndProc(HWND hwnd,
+                                         UINT msg,
+                                         WPARAM wParam,
+                                         LPARAM lParam) {
+  if (msg == WM_NCCREATE) {
+    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                      reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    return TRUE;
+  }
+
+  auto* self =
+      reinterpret_cast<WeaselTSF*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (self && msg == WM_SAYIT_PUSH) {
+    self->_DrainPushQueue();
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+void WeaselTSF::_DrainPushQueue() {
+  std::deque<sayit::PushCommand> batch;
+  {
+    std::lock_guard<std::mutex> lock(_pushMu);
+    batch.swap(_pushQueue);
+  }
+  for (const auto& cmd : batch) {
+    _HandleServerPush(cmd);
+  }
+}
+
+void WeaselTSF::_HandleServerPush(const sayit::PushCommand& cmd) {
+  if (cmd.op == sayit::PushOp::UpdateStatus) {
+    _status = cmd.status;
+    _UpdateLanguageBar(_status);
+    return;
+  }
+
+  com_ptr<ITfContext> pCtx = _GetFocusedContext();
+  if (!pCtx)
+    pCtx = _pEditSessionContext;
+  if (!pCtx)
+    return;
+
+  // Never inject voice text into disabled or password fields.
+  if (_IsKeyboardDisabled() || _RefreshPasswordState(pCtx)) {
+    if (_IsComposing()) {
+      _EndComposition(pCtx, TRUE, TRUE);
+    }
+    return;
+  }
+
+  _pEditSessionContext = pCtx;
+
+  switch (cmd.op) {
+    case sayit::PushOp::SetComposition: {
+      if (cmd.text.empty()) {
+        if (_IsComposing()) {
+          _EndComposition(pCtx, TRUE, TRUE);
+        }
+        _status.composing = false;
+        break;
+      }
+      if (!_IsComposing()) {
+        _StartComposition(pCtx, FALSE);
+      }
+      auto ctx = std::make_shared<weasel::Context>();
+      ctx->preedit.str = cmd.text;
+      weasel::TextAttribute attr;
+      attr.type = weasel::HIGHLIGHTED;
+      attr.range.start = 0;
+      attr.range.end = static_cast<int>(cmd.text.size());
+      attr.range.cursor = cmd.cursor;
+      ctx->preedit.attributes.push_back(attr);
+      _status.composing = true;
+      _ShowInlinePreedit(pCtx, ctx);
+      _UpdateCompositionWindow(pCtx);
+      break;
+    }
+    case sayit::PushOp::CommitText: {
+      if (!cmd.text.empty()) {
+        if (!_IsComposing()) {
+          _StartComposition(pCtx, FALSE);
+        }
+        _InsertText(pCtx, cmd.text);
+        _EndComposition(pCtx, FALSE, TRUE);
+        _committed = TRUE;
+      } else if (_IsComposing()) {
+        _EndComposition(pCtx, TRUE, TRUE);
+      }
+      _status.composing = false;
+      break;
+    }
+    case sayit::PushOp::CancelComposition: {
+      if (_IsComposing()) {
+        _EndComposition(pCtx, TRUE, TRUE);
+      }
+      _status.composing = false;
+      break;
+    }
+    default:
+      break;
   }
 }

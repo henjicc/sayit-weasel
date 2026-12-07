@@ -6,7 +6,7 @@
 #define CLSID_STRLEN 38  // strlen("{xxxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxx}")
 
 static const char c_szInfoKeyPrefix[] = "CLSID\\";
-static const char c_szTipKeyPrefix[] = "Software\\Microsft\\CTF\\TIP\\";
+static const char c_szTipKeyPrefix[] = "Software\\Microsoft\\CTF\\TIP\\";
 static const char c_szInProcSvr32[] = "InprocServer32";
 static const char c_szModelName[] = "ThreadingModel";
 
@@ -36,7 +36,7 @@ BOOL RegisterProfiles() {
 
   const auto text_service_desc = get_weasel_ime_name();
   const WCHAR* text_service_desc_str = text_service_desc.c_str();
-  ULONG text_service_desc_len = text_service_desc.size() * sizeof(wchar_t);
+  ULONG text_service_desc_len = static_cast<ULONG>(text_service_desc.size());
 
   WCHAR achIconFile[MAX_PATH];
   ULONG cchIconFile =
@@ -50,10 +50,14 @@ BOOL RegisterProfiles() {
   };
 
   CHECK_HR(register_profile(TEXTSERVICE_LANGID_HANS, hansEnable));
-  CHECK_HR(register_profile(TEXTSERVICE_LANGID_HANT, hantEnable));
-  CHECK_HR(register_profile(TEXTSERVICE_LANGID_HONGKONG, hkEnable));
-  CHECK_HR(register_profile(TEXTSERVICE_LANGID_MACAU, macauEnable));
-  CHECK_HR(register_profile(TEXTSERVICE_LANGID_SINGAPORE, sgEnable));
+  if (hantEnable)
+    CHECK_HR(register_profile(TEXTSERVICE_LANGID_HANT, TRUE));
+  if (hkEnable)
+    CHECK_HR(register_profile(TEXTSERVICE_LANGID_HONGKONG, TRUE));
+  if (macauEnable)
+    CHECK_HR(register_profile(TEXTSERVICE_LANGID_MACAU, TRUE));
+  if (sgEnable)
+    CHECK_HR(register_profile(TEXTSERVICE_LANGID_SINGAPORE, TRUE));
 #undef CHECK_HR
 
   return TRUE;
@@ -198,8 +202,9 @@ BOOL RegisterServer() {
       }
 #endif
 
-      fRet &= RegSetValueExA(hSubKey, NULL, 0, REG_SZ, (BYTE*)achFileName,
-                             (strlen(achFileName) + 1) * sizeof(char)) ==
+      fRet &= RegSetValueExA(
+                  hSubKey, NULL, 0, REG_SZ, (BYTE*)achFileName,
+                  static_cast<DWORD>((strlen(achFileName) + 1) * sizeof(char))) ==
               ERROR_SUCCESS;
       fRet &= RegSetValueExA(hSubKey, c_szModelName, 0, REG_SZ,
                              (BYTE*)TEXTSERVICE_MODEL,
@@ -219,11 +224,11 @@ void UnregisterServer() {
   memcpy(achIMEKey, c_szInfoKeyPrefix, sizeof(c_szInfoKeyPrefix) - 1);
   RecurseDeleteKeyA(HKEY_CLASSES_ROOT, achIMEKey);
 
-  // On Windows 8, we need to manually delete the registry key for our TIP
+  // On Windows 8+, also clean up HKLM CTF TIP key if left behind
   char tipKey[ARRAYSIZE(c_szTipKeyPrefix) + CLSID_STRLEN];
   if (!CLSIDToStringA(c_clsidTextService,
                       tipKey + ARRAYSIZE(c_szTipKeyPrefix) - 1))
     return;
   memcpy(tipKey, c_szTipKeyPrefix, sizeof(c_szTipKeyPrefix) - 1);
-  RecurseDeleteKeyA(HKEY_CLASSES_ROOT, tipKey);
+  RecurseDeleteKeyA(HKEY_LOCAL_MACHINE, tipKey);
 }

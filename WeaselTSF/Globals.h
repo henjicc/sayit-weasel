@@ -18,6 +18,7 @@
 #define TEXTSERVICE_MODEL "Apartment"
 
 #define TEXTSERVICE_ICON_INDEX 0
+#define WM_SAYIT_PUSH (WM_APP + 0x101)
 
 void DllAddRef();
 void DllRelease();

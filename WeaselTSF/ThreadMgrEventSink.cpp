@@ -13,6 +13,14 @@ STDMETHODIMP WeaselTSF::OnSetFocus(ITfDocumentMgr* pDocMgrFocus,
                                    ITfDocumentMgr* pDocMgrPrevFocus) {
   _InitTextEditSink(pDocMgrFocus);
 
+  com_ptr<ITfContext> pTopCtx;
+  if (pDocMgrFocus && SUCCEEDED(pDocMgrFocus->GetTop(&pTopCtx)) && pTopCtx) {
+    auto focus = _BuildFocusInfo(pTopCtx);
+    if (_EnsureServerConnected(true)) {
+      m_client.FocusIn(focus);
+    }
+  }
+
   com_ptr<ITfDocumentMgr> pCandidateListDocumentMgr;
   com_ptr<ITfContext> pTfContext = _GetUIContextDocument();
   if ((nullptr != pTfContext) &&
