@@ -37,10 +37,15 @@ STDMETHODIMP WeaselTSF::OnEndEdit(ITfContext* pContext,
           cFetched == 1) {
         ITfRange* pRangeComposition;
         if (_pComposition->GetRange(&pRangeComposition) == S_OK) {
-          if (!IsRangeCovered(ecReadOnly, tfSelection.range, pRangeComposition))
+          if (!IsRangeCovered(ecReadOnly, tfSelection.range, pRangeComposition)) {
+            m_client.ClearComposition();
+            _status.composing = false;
             _EndComposition(pContext, true);
+          }
           pRangeComposition->Release();
         }
+        if (tfSelection.range)
+          tfSelection.range->Release();
       }
     }
   }

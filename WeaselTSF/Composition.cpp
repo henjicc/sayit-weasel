@@ -444,14 +444,17 @@ STDMETHODIMP WeaselTSF::OnCompositionTerminated(TfEditCookie ecWrite,
     return S_OK;
 
   // A host may terminate the empty TSF composition used for a non-inline
-  // preedit. Keep Rime's composing state; the next key will create a fresh
-  // TSF composition. Only an inactive Rime session should be aborted here.
-  if (_status.composing) {
+  // preedit. Only keep Rime's composing state when inline_preedit is disabled;
+  // for inline preedit an external termination (e.g. Ctrl+A / host edit) must
+  // also clear Rime so both sides stay in sync.
+  if (_status.composing && !_cand->style().inline_preedit) {
     _FinalizeComposition();
     return S_OK;
   }
 
-  _AbortComposition();
+  _FinalizeComposition();
+  _status.composing = false;
+  _AbortComposition(false);
   return S_OK;
 }
 

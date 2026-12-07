@@ -97,10 +97,20 @@ STDMETHODIMP WeaselTSF::OnTestKeyDown(ITfContext* pContext,
     *pfEaten = TRUE;
     return S_OK;
   }
+  bool wasComposing = _IsComposing();
   _ProcessKeyEvent(pContext, wParam, lParam, pfEaten);
   if (*pfEaten) {
     _UpdateComposition(pContext);
     _fTestKeyDownPending = TRUE;
+  } else if (wasComposing) {
+    // 放行给宿主的编辑快捷键（如 Ctrl+A / Ctrl+X / Ctrl+V / Ctrl+Z）若已让后端清空组合态，
+    // 须在放行前同步清空并结束 TSF 内联组合，保证输入框选区/删除与输入法两端状态完全同步。
+    sayit::KeyResponse resp;
+    if (m_client.ConsumeLastResponse(resp) && !resp.status.composing) {
+      _status = resp.status;
+      _UpdateLanguageBar(_status);
+      _EndComposition(pContext, TRUE, TRUE);
+    }
   }
   return S_OK;
 }
@@ -114,9 +124,18 @@ STDMETHODIMP WeaselTSF::OnKeyDown(ITfContext* pContext,
     _fTestKeyDownPending = FALSE;
     *pfEaten = TRUE;
   } else {
+    bool wasComposing = _IsComposing();
     _ProcessKeyEvent(pContext, wParam, lParam, pfEaten);
-    if (*pfEaten)
+    if (*pfEaten) {
       _UpdateComposition(pContext);
+    } else if (wasComposing) {
+      sayit::KeyResponse resp;
+      if (m_client.ConsumeLastResponse(resp) && !resp.status.composing) {
+        _status = resp.status;
+        _UpdateLanguageBar(_status);
+        _EndComposition(pContext, TRUE, TRUE);
+      }
+    }
   }
   return S_OK;
 }
