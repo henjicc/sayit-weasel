@@ -161,7 +161,6 @@ class WeaselTSF : public ITfTextInputProcessorEx,
     _isPasswordField = is_password;
   }
   bool _IsPasswordField() const { return _isPasswordField; }
-  }
 
  private:
   void _SelectCandidateOnCurrentPage(const size_t index);
