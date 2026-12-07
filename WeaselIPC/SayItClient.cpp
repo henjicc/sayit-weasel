@@ -1105,13 +1105,19 @@ bool IpcClient::ChangePage(bool backward) {
   return ParseKeyLikeResponse(resp, parsed);
 }
 
-void IpcClient::UpdateInputPosition(const RECT& rc, uint64_t hwnd) {
+void IpcClient::UpdateInputPosition(const RECT& rc,
+                                    uint64_t hwnd,
+                                    const std::wstring& before_caret) {
   if (session_id_.load(std::memory_order_acquire) == 0 || !IsConnected())
     return;
   std::ostringstream payload;
   payload << "{\"left\":" << rc.left << ",\"top\":" << rc.top
           << ",\"right\":" << rc.right << ",\"bottom\":" << rc.bottom
-          << ",\"hwnd\":" << hwnd << "}";
+          << ",\"hwnd\":" << hwnd;
+  if (!before_caret.empty()) {
+    payload << ",\"before_caret\":" << JsonEscape(WideToUtf8(before_caret));
+  }
+  payload << "}";
   SendFireAndForget("update_input_pos", payload.str(), kControlRequestTimeoutMs);
 }
 

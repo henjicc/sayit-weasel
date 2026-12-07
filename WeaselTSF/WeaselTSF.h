@@ -118,7 +118,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
   BOOL _IsComposing();
   BOOL _IsCurrentComposition(ITfComposition* pComposition);
   void _SetComposition(com_ptr<ITfComposition> pComposition);
-  void _SetCompositionPosition(const RECT& rc);
+  void _SetCompositionPosition(const RECT& rc,
+                               const std::wstring& before_caret = L"");
   BOOL _UpdateCompositionWindow(com_ptr<ITfContext> pContext);
   void _FlushPendingUI();
   void _FinalizeComposition();
@@ -158,6 +159,8 @@ class WeaselTSF : public ITfTextInputProcessorEx,
 
   void _SetPasswordFieldFlag(bool is_password) {
     _isPasswordField = is_password;
+  }
+  bool _IsPasswordField() const { return _isPasswordField; }
   }
 
  private:

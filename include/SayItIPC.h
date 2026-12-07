@@ -94,7 +94,9 @@ class IpcClient {
   bool SelectCandidateOnCurrentPage(size_t index);
   bool HighlightCandidateOnCurrentPage(size_t index);
   bool ChangePage(bool backward);
-  void UpdateInputPosition(const RECT& rc, uint64_t hwnd);
+  void UpdateInputPosition(const RECT& rc,
+                           uint64_t hwnd,
+                           const std::wstring& before_caret = L"");
   bool FocusIn(const FocusInfo& focus);
   void FocusOut(uint64_t hwnd);
   bool SetMode(bool ascii_mode);

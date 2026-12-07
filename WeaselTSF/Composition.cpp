@@ -158,7 +158,6 @@ class CGetTextExtentEditSession : public CEditSession {
 STDMETHODIMP CGetTextExtentEditSession::DoEditSession(TfEditCookie ec) {
   com_ptr<ITfInsertAtSelection> pInsertAtSelection;
   com_ptr<ITfRange> pRangeComposition;
-  ITfRange* pRange;
   RECT rc;
   BOOL fClipped;
   TF_SELECTION selection;
@@ -171,12 +170,39 @@ STDMETHODIMP CGetTextExtentEditSession::DoEditSession(TfEditCookie ec) {
                                      &nSelection)))
     return E_FAIL;
 
-  if (_pComposition != nullptr && _pComposition->GetRange(&pRange) == S_OK) {
-    pRange->Collapse(ec, TF_ANCHOR_START);
+  com_ptr<ITfRange> pOwnedRange;
+  ITfRange* pRange = nullptr;
+  if (_pComposition != nullptr && _pComposition->GetRange(&pOwnedRange) == S_OK) {
+    pOwnedRange->Collapse(ec, TF_ANCHOR_START);
+    pRange = pOwnedRange;
   } else {
     // composition end
     // note: selection.range is always an empty range
     pRange = selection.range;
+  }
+
+  std::wstring beforeCaret;
+  if (!_pTextService->_IsPasswordField() && pRange != nullptr) {
+    com_ptr<ITfRange> pBefore;
+    if (pRange->Clone(&pBefore) == S_OK && pBefore != nullptr) {
+      pBefore->Collapse(ec, TF_ANCHOR_START);
+      LONG shifted = 0;
+      if (pBefore->ShiftStart(ec, -48, &shifted, nullptr) == S_OK && shifted < 0) {
+        WCHAR buf[64] = {};
+        ULONG fetched = 0;
+        if (pBefore->GetText(ec, 0, buf, 48, &fetched) == S_OK && fetched > 0) {
+          beforeCaret.reserve(fetched);
+          for (ULONG i = 0; i < fetched; ++i) {
+            WCHAR ch = buf[i];
+            if (ch == 0xFFFC)
+              continue;
+            if (ch < 0x20 && ch != L'\n' && ch != L'\r')
+              continue;
+            beforeCaret.push_back(ch);
+          }
+        }
+      }
+    }
   }
 
   if ((_pContextView->GetTextExt(ec, pRange, &rc, &fClipped)) == S_OK &&
@@ -203,7 +229,10 @@ STDMETHODIMP CGetTextExtentEditSession::DoEditSession(TfEditCookie ec) {
         rc.bottom += offsety;
       }
     }
-    _pTextService->_SetCompositionPosition(rc);
+    _pTextService->_SetCompositionPosition(rc, beforeCaret);
+  }
+  if (selection.range != nullptr) {
+    selection.range->Release();
   }
   return S_OK;
 }
@@ -226,7 +255,8 @@ BOOL WeaselTSF::_UpdateCompositionWindow(com_ptr<ITfContext> pContext) {
   return SUCCEEDED(hr);
 }
 
-void WeaselTSF::_SetCompositionPosition(const RECT& rc) {
+void WeaselTSF::_SetCompositionPosition(const RECT& rc,
+                                        const std::wstring& before_caret) {
   /* Test if rect is valid.
    * If it is invalid during CUAS test, we need to apply CUAS workaround */
   if (!_fCUASWorkaroundTested) {
@@ -241,7 +271,8 @@ void WeaselTSF::_SetCompositionPosition(const RECT& rc) {
   _rc.top = _rc.bottom = rc.bottom;
   HWND hwnd = _GetFocusedContextWindow();
   m_client.UpdateInputPosition(
-      rc, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd)));
+      rc, static_cast<uint64_t>(reinterpret_cast<uintptr_t>(hwnd)),
+      before_caret);
   _cand->UpdateInputPosition(rc);
   _FlushPendingUI();
 }
