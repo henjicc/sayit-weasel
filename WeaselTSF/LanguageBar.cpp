@@ -159,16 +159,42 @@ STDMETHODIMP CLangBarItemButton::OnMenuSelect(UINT wID) {
   return S_OK;
 }
 
-STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
-  if (ascii_mode) {
-    *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_EN), IMAGE_ICON,
-                                GetSystemMetrics(SM_CXSMICON),
-                                GetSystemMetrics(SM_CYSMICON), LR_SHARED);
-  } else {
-    *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(IDI_ZH), IMAGE_ICON,
-                                GetSystemMetrics(SM_CXSMICON),
-                                GetSystemMetrics(SM_CYSMICON), LR_SHARED);
+static bool IsTaskbarLightTheme() {
+  DWORD val = 0;
+  DWORD size = sizeof(val);
+  if (RegGetValueW(
+          HKEY_CURRENT_USER,
+          L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+          L"SystemUsesLightTheme", RRF_RT_REG_DWORD, nullptr, &val,
+          &size) == ERROR_SUCCESS) {
+    return val != 0;
   }
+  return false;
+}
+
+static int QueryTaskbarIconSize() {
+  using GetDpiForWindowFn = UINT(WINAPI*)(HWND);
+  static auto pGetDpiForWindow = reinterpret_cast<GetDpiForWindowFn>(
+      GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+  if (pGetDpiForWindow) {
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    if (tray) {
+      UINT dpi = pGetDpiForWindow(tray);
+      if (dpi >= 96) {
+        return MulDiv(16, static_cast<int>(dpi), 96);
+      }
+    }
+  }
+  return GetSystemMetrics(SM_CXSMICON);
+}
+
+STDMETHODIMP CLangBarItemButton::GetIcon(HICON* phIcon) {
+  const bool light = IsTaskbarLightTheme();
+  const UINT resId = ascii_mode ? (light ? IDI_EN_LIGHT : IDI_EN_DARK)
+                                : (light ? IDI_ZH_LIGHT : IDI_ZH_DARK);
+  const int iconSize = QueryTaskbarIconSize();
+  *phIcon = (HICON)LoadImageW(g_hInst, MAKEINTRESOURCEW(resId), IMAGE_ICON,
+                              iconSize, iconSize, LR_SHARED);
   return (*phIcon == NULL) ? E_FAIL : S_OK;
 }
 

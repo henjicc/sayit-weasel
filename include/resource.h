@@ -11,6 +11,10 @@
 #define IDI_HALF_SHAPE                  107
 #define IDR_MENU_POPUP_HANT             108
 #define IDR_MENU_POPUP_HANS             109
+#define IDI_ZH_DARK                     110
+#define IDI_ZH_LIGHT                    111
+#define IDI_EN_DARK                     112
+#define IDI_EN_LIGHT                    113
 #define IDS_STR_UNDER_MAINTENANCE       302
 #define ID_WEASELTRAY_QUIT              40001
 #define ID_WEASELTRAY_DEPLOY            40002
