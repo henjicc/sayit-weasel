@@ -350,6 +350,15 @@ STDMETHODIMP WeaselTSF::OnActivated(REFCLSID clsid,
   }
 
   if (isActivated) {
+    if (_EnsureServerConnected(true)) {
+      auto focus = _BuildFocusInfo();
+      if (m_client.FocusIn(focus)) {
+        _status = m_client.GetStatus();
+        auto cfg = m_client.GetConfig();
+        _cand->style().inline_preedit = cfg.inline_preedit;
+        _cand->style().enhanced_position = cfg.enhanced_position;
+      }
+    }
     _ShowLanguageBar(TRUE);
     _UpdateLanguageBar(_status);
   } else {

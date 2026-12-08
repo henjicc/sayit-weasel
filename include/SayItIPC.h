@@ -22,8 +22,8 @@ constexpr uint32_t kMaxFrameBytes = 65536;
 constexpr DWORD kPipeConnectWaitMs = 30;
 constexpr DWORD kKeyRequestTimeoutMs = 60;
 constexpr DWORD kControlRequestTimeoutMs = 80;
-constexpr ULONGLONG kDisconnectCooldownMs = 1500;
-constexpr ULONGLONG kFocusRetryCooldownMs = 200;
+constexpr ULONGLONG kDisconnectCooldownMs = 250;
+constexpr ULONGLONG kFocusRetryCooldownMs = 50;
 
 struct FocusInfo {
   uint64_t hwnd = 0;
