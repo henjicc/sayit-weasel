@@ -40,6 +40,15 @@ void WeaselTSF::_ProcessKeyEvent(ITfContext* pContext,
       *pfEaten = (BOOL)m_client.ProcessKeyEvent(
           ke, static_cast<uint32_t>(wParam), static_cast<uint32_t>(kinfo.scanCode),
           kinfo.isKeyUp != 0);
+      // 空闲时单按 Shift 会切换中英文，但放行的松键不会进入 DoEditSession。
+      if (!*pfEaten && kinfo.isKeyUp &&
+          (ke.keycode == ibus::Shift_L || ke.keycode == ibus::Shift_R)) {
+        const auto status = m_client.GetStatus();
+        if (status.ascii_mode != _status.ascii_mode) {
+          _status = status;
+          _UpdateLanguageBar(_status);
+        }
+      }
     }
 
     if (ke.keycode == ibus::Caps_Lock) {

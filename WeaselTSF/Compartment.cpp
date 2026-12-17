@@ -179,40 +179,41 @@ HRESULT WeaselTSF::_SetKeyboardOpen(BOOL fOpen) {
 }
 
 HRESULT WeaselTSF::_GetCompartmentDWORD(DWORD& value, const GUID guid) {
-  HRESULT hr = E_FAIL;
-  com_ptr<ITfCompartmentMgr> pComMgr;
-  if (_pThreadMgr->QueryInterface(IID_ITfCompartmentMgr, (void**)&pComMgr) ==
-      S_OK) {
-    ITfCompartment* pCompartment;
-    if (pComMgr->GetCompartment(guid, &pCompartment) == S_OK) {
-      VARIANT var;
-      if (pCompartment->GetValue(&var) == S_OK) {
-        if (var.vt == VT_I4)
-          value = var.lVal;
-        else
-          hr = S_FALSE;
-      }
-    }
-    pCompartment->Release();
+  com_ptr<ITfCompartmentMgr> manager;
+  HRESULT hr = _pThreadMgr->QueryInterface(IID_ITfCompartmentMgr,
+                                           (void**)&manager);
+  if (FAILED(hr))
+    return hr;
+  com_ptr<ITfCompartment> compartment;
+  hr = manager->GetCompartment(guid, &compartment);
+  if (FAILED(hr))
+    return hr;
+  VARIANT var{};
+  hr = compartment->GetValue(&var);
+  if (hr != S_OK)
+    return hr;
+  if (var.vt != VT_I4) {
+    VariantClear(&var);
+    return S_FALSE;
   }
-  return hr;
+  value = var.lVal;
+  return S_OK;
 }
 
 HRESULT WeaselTSF::_SetCompartmentDWORD(const DWORD& value, const GUID guid) {
-  HRESULT hr = S_OK;
-  com_ptr<ITfCompartmentMgr> pComMgr;
-  if (_pThreadMgr->QueryInterface(IID_ITfCompartmentMgr, (void**)&pComMgr) ==
-      S_OK) {
-    ITfCompartment* pCompartment;
-    if (pComMgr->GetCompartment(guid, &pCompartment) == S_OK) {
-      VARIANT var;
-      var.vt = VT_I4;
-      var.lVal = value;
-      hr = pCompartment->SetValue(_tfClientId, &var);
-    }
-    pCompartment->Release();
-  }
-  return hr;
+  com_ptr<ITfCompartmentMgr> manager;
+  HRESULT hr = _pThreadMgr->QueryInterface(IID_ITfCompartmentMgr,
+                                           (void**)&manager);
+  if (FAILED(hr))
+    return hr;
+  com_ptr<ITfCompartment> compartment;
+  hr = manager->GetCompartment(guid, &compartment);
+  if (FAILED(hr))
+    return hr;
+  VARIANT var{};
+  var.vt = VT_I4;
+  var.lVal = value;
+  return compartment->SetValue(_tfClientId, &var);
 }
 
 BOOL WeaselTSF::_InitCompartment() {

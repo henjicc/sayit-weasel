@@ -118,10 +118,6 @@ STDMETHODIMP CLangBarItemButton::OnClick(TfLBIClick click,
   if (click == TF_LBI_CLK_LEFT) {
     _pTextService->_HandleLangBarMenuSelect(
         ascii_mode ? ID_WEASELTRAY_DISABLE_ASCII : ID_WEASELTRAY_ENABLE_ASCII);
-    ascii_mode = !ascii_mode;
-    if (_pLangBarItemSink) {
-      _pLangBarItemSink->OnUpdate(TF_LBI_STATUS | TF_LBI_ICON);
-    }
   } else if (click == TF_LBI_CLK_RIGHT) {
     HWND hwnd = _pTextService->_GetFocusedContextWindow();
     if (hwnd != NULL) {
@@ -228,9 +224,11 @@ STDMETHODIMP CLangBarItemButton::UnadviseSink(DWORD dwCookie) {
 }
 
 void CLangBarItemButton::UpdateWeaselStatus(weasel::Status stat) {
+  if (ascii_mode == stat.ascii_mode)
+    return;
   ascii_mode = stat.ascii_mode;
   if (_pLangBarItemSink) {
-    _pLangBarItemSink->OnUpdate(TF_LBI_STATUS | TF_LBI_ICON);
+    _pLangBarItemSink->OnUpdate(TF_LBI_ICON);
   }
 }
 
@@ -341,7 +339,9 @@ void WeaselTSF::_UpdateLanguageBar(weasel::Status stat) {
   if (!_pLangBarButton)
     return;
   DWORD flags = 0;
-  _GetCompartmentDWORD(flags, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION);
+  const auto& mode = GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION;
+  const HRESULT read = _GetCompartmentDWORD(flags, mode);
+  const DWORD previous = flags;
   if (stat.ascii_mode)
     flags &= (~TF_CONVERSIONMODE_NATIVE);
   else
@@ -350,7 +350,9 @@ void WeaselTSF::_UpdateLanguageBar(weasel::Status stat) {
     flags |= TF_CONVERSIONMODE_FULLSHAPE;
   else
     flags &= (~TF_CONVERSIONMODE_FULLSHAPE);
-  _SetCompartmentDWORD(flags, GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION);
+  // 写入会触发 TSF 的 OnChange 回调，组字变化时不要重复广播相同模式。
+  if (SUCCEEDED(read) && (read == S_FALSE || flags != previous))
+    _SetCompartmentDWORD(flags, mode);
 
   _pLangBarButton->UpdateWeaselStatus(stat);
 }
